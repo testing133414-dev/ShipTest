@@ -1,12 +1,13 @@
 {
-  "name": "calculator-api",
+  "name": "echo-api",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Minimal JSON calculator API",
-  "main": "src/server.js",
+  "description": "Minimal zero-dependency JSON echo API",
+  "main": "server.js",
   "scripts": {
-    "start": "node src/server.js"
+    "start": "node server.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"
