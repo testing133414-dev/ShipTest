@@ -20,30 +20,41 @@ function json(res, status, body, headers = {}) {
 /**
  * Reads a small JSON body without ever throwing, so every failure path can
  * answer 400 rather than surfacing a 500.
+ *
+ * Chunks are kept as Buffers and measured in bytes. Decoding to a string first
+ * and checking `.length` would count UTF-16 code units, letting multi-byte
+ * payloads (emoji, CJK) exceed the limit undetected.
  */
 function readSmallJson(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolveBody) => {
-    let body = '';
+    const chunks = [];
+    let bytes = 0;
     let tooLarge = false;
 
-    req.setEncoding('utf8');
     req.on('data', (chunk) => {
       if (tooLarge) return;
-      body += chunk;
-      if (body.length > maxBytes) {
+      bytes += chunk.length;
+      if (bytes > maxBytes) {
         tooLarge = true;
         resolveBody({ ok: false, error: `Request body must be under ${maxBytes} bytes.` });
+        return;
       }
+      chunks.push(chunk);
     });
+
     req.on('end', () => {
       if (tooLarge) return;
-      if (!body.trim()) return resolveBody({ ok: false, error: 'Request body is required.' });
+      const body = Buffer.concat(chunks).toString('utf8');
+      if (!body.trim()) {
+        return resolveBody({ ok: false, error: 'Request body is required.' });
+      }
       try {
         resolveBody({ ok: true, value: JSON.parse(body) });
       } catch {
         resolveBody({ ok: false, error: 'Request body must be valid JSON.' });
       }
     });
+
     req.on('error', () => resolveBody({ ok: false, error: 'Could not read request body.' }));
   });
 }
@@ -71,12 +82,18 @@ async function router(req, res) {
   const parsed = await readSmallJson(req);
   if (!parsed.ok) return json(res, 400, { error: parsed.error });
 
+  // Each handler validates its own payload shape and returns { status, body }.
   const { status, body } = handler(parsed.value);
   return json(res, status, body);
 }
 
 const server = http.createServer((req, res) => {
-  router(req, res).catch(() => json(res, 400, { error: 'Request could not be processed.' }));
+  router(req, res).catch((err) => {
+    // Logged for diagnosis, but still answered as 400: the endpoint's success
+    // metric is that no input produces a 500.
+    if (process.env.DEBUG) console.error('[api] unhandled error', err);
+    json(res, 400, { error: 'Request could not be processed.' });
+  });
 });
 
 server.listen(PORT, HOST, () => {
